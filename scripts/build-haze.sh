@@ -245,6 +245,12 @@ copy_linux_runtime_dependencies() {
         libc.so.*|libm.so.*|libpthread.so.*|libdl.so.*|librt.so.*|ld-linux*.so.*)
           continue
           ;;
+        # Host audio stacks load plugins from the host's own directories, so the
+        # client library must be the host's version. A bundled copy shadows it
+        # through LD_LIBRARY_PATH and breaks tools such as the system ffmpeg.
+        libpipewire-*.so.*|libjack.so.*|libpulse.so.*|libpulse-simple.so.*|libpulsecommon-*.so|libasound.so.*)
+          continue
+          ;;
       esac
       cp -p -- "$dep" "$destination/$name"
       case "$seen" in
