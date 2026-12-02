@@ -24,15 +24,16 @@ type automationLang struct {
 const languageReader = "male"
 
 // automationContent resolves an automation request's text for this feed and
-// returns a new map; data is shared across feeds and is not modified. It must
-// run before the request is normalized into an alert packet, because the
-// packet's speech text is taken from alert_text.
+// returns a new map; data is shared across feeds and is not modified. The
+// packet's speech text is taken from alert_text, so any packet already built
+// from the unresolved text is dropped and the next normalization rebuilds it.
 //
 // It keeps only the language blocks the feed has enabled (in the feed's
 // language order), expands variables in each, and stores the first block as
 // alert_text and the rest as alert_extra_langs for renderAlertTTSAsPCM.
 func (p *feedPlanner) automationContent(data map[string]any) map[string]any {
 	out := maps.Clone(data)
+	delete(out, "alert_packet")
 	vars := p.automationFeedVars(data)
 	langs := selectAutomationLangs(feedLanguages(p.feed), automationLangsFromData(data))
 	if len(langs) == 0 {

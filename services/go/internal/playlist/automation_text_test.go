@@ -28,8 +28,9 @@ func TestSelectAutomationLangs(t *testing.T) {
 	}
 }
 
-// The expanded text must be what gets spoken: the alert packet built during
-// normalization takes its speech text from alert_text.
+// The expanded text must be what gets spoken: the alert packet takes its
+// speech text from alert_text, and queuePriorityAlert has already normalized
+// the raw request into a packet before the text is resolved.
 func TestAutomationContentSurvivesPacketNormalization(t *testing.T) {
 	planner := &feedPlanner{feed: feedXML{ID: "cwxr-sk01", Timezone: "America/Regina"}}
 	planner.feed.Languages.Langs = []feedLangXML{{Code: "en-US"}}
@@ -43,7 +44,8 @@ func TestAutomationContentSurvivesPacketNormalization(t *testing.T) {
 		"alert_text":    "Test on {feed-id}.",
 		"alert_langs":   []any{map[string]any{"code": "en", "text": "Test on {feed-id}."}},
 	}
-	data, _ := normalizePriorityAlertRequest(planner.automationContent(request))
+	queued, _ := normalizePriorityAlertRequest(request)
+	data, _ := normalizePriorityAlertRequest(planner.automationContent(queued))
 	if got := planner.alertTextFromData(data); got != "Test on cwxr-sk01." {
 		t.Fatalf("spoken text = %q", got)
 	}
