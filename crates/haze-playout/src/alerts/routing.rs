@@ -1415,6 +1415,29 @@ mod tests {
     }
 
     #[test]
+    fn warnings_default_to_1050_hz_while_tests_and_minor_alerts_keep_the_default_tone() {
+        let defaults = crate::config::SameConfig {
+            default_attention_tone: "EGG_TIMER".to_string(),
+            attention_tone_override: vec![BTreeMap::from([("TOR".to_string(), "EAS".to_string())])],
+        };
+        let feed = feed();
+        let warning = alert("Alert", "Expected", "Severe", "Likely");
+        let mut decisions = route_document(&warning, "delivery-tone", "now", &[feed.clone()], &default_coverage(), &mut RouterState::default());
+        let mut dispatch = decisions.remove(0);
+        assert_eq!(same_tone_name(&feed, &defaults, &dispatch), "WXR");
+
+        dispatch.same_event = "TOR".to_string();
+        assert_eq!(same_tone_name(&feed, &defaults, &dispatch), "EAS", "per-event overrides win");
+
+        dispatch.same_event = "NPT".to_string();
+        assert_eq!(same_tone_name(&feed, &defaults, &dispatch), "EGG_TIMER");
+
+        dispatch.same_event = "SVR".to_string();
+        dispatch.info.severity = "Minor".to_string();
+        assert_eq!(same_tone_name(&feed, &defaults, &dispatch), "EGG_TIMER");
+    }
+
+    #[test]
     fn province_wide_alert_ready_test_tones_every_feed_location_in_the_province() {
         let dir = tempfile::tempdir().expect("temporary directory");
         std::fs::create_dir_all(dir.path().join("managed")).expect("managed directory");

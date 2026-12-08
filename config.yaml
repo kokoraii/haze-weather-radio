@@ -1,4 +1,4 @@
-version: 26.12.02
+version: 26.12.07
 daemon_settings_file: runtime/state/daemonSettings.json
 
 storage:

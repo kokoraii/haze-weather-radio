@@ -719,9 +719,10 @@ async fn prepare_dispatch(
                 .find(|feed| feed.id == dispatch.feed_id)
                 .context("feed disappeared while preparing alert")?;
             let header = same_header(dispatch, feed)?;
-            let tone = same_tone(feed, &cfg.root.same, &dispatch.same_event);
+            let tone = same_tone(feed, &cfg.root.same, dispatch);
             let audio = tokio::task::spawn_blocking(move || {
-                haze_same::generate_same_header_sequence(&header, tone).to_pcm16le()
+                // Header and attention tone only. The EOM goes after the speech below.
+                haze_same::generate_same_header_attention_sequence(&header, tone).to_pcm16le()
             })
             .await
             .context("SAME generation task failed")?;
@@ -743,6 +744,7 @@ async fn prepare_dispatch(
         let speech_pcm = normalize_pcm(decode_wav(&speech_bytes)?, 48_000, 1);
         let audio_path = if let Some(mut same_audio) = same_audio {
             same_audio.extend_from_slice(&speech_pcm.data);
+            same_audio.extend_from_slice(&haze_same::eom_sequence().to_pcm16le());
             let path = output_dir.join(format!("{}_complete.raw", dispatch.decision_id));
             write_atomic(&path, &same_audio).await?;
             write_priority_manifest(dispatch, &path, cfg).await?;
@@ -916,7 +918,7 @@ fn dispatch_audio_data(
         "same_locations": dispatch.same_locations,
         "include_same": include_same,
         "same_originator": feed.playout.same_originator.as_deref().filter(|value| !value.trim().is_empty()).unwrap_or("WXR"),
-        "same_tone": same_tone_name(feed, same_defaults, &dispatch.same_event),
+        "same_tone": same_tone_name(feed, same_defaults, dispatch),
         "same_duration": same_duration(&dispatch.info.expires),
         "audio_path": audio_path,
         "sample_rate": 48000,
@@ -972,9 +974,9 @@ fn same_header(
 fn same_tone(
     feed: &crate::config::FeedConfig,
     defaults: &crate::config::SameConfig,
-    event: &str,
+    dispatch: &AlertDispatch,
 ) -> Option<haze_same::ToneType> {
-    match same_tone_name(feed, defaults, event).as_str() {
+    match same_tone_name(feed, defaults, dispatch).as_str() {
         "NONE" | "OFF" => None,
         "EAS" => Some(haze_same::ToneType::Eas),
         "EGG_TIMER" | "EGG-TIMER" | "EGG" => Some(haze_same::ToneType::EggTimer),
@@ -983,11 +985,16 @@ fn same_tone(
     }
 }
 
+/// The attention tone for a toned alert, in order: the feed's own tone, the
+/// per-event override in `same.attention_tone_override`, the 1050 Hz WXR tone
+/// for real warnings, then `same.default_attention_tone` for tests and
+/// advisory or Minor alerts.
 fn same_tone_name(
     feed: &crate::config::FeedConfig,
     defaults: &crate::config::SameConfig,
-    event: &str,
+    dispatch: &AlertDispatch,
 ) -> String {
+    let event = dispatch.same_event.as_str();
     feed.playout
         .same_attention_tone
         .as_deref()
@@ -1003,6 +1010,7 @@ fn same_tone_name(
                         .map(|(_, tone)| tone.as_str())
                 })
         })
+        .or_else(|| (!is_test_or_advisory(dispatch)).then_some("WXR"))
         .or_else(|| {
             (!defaults.default_attention_tone.trim().is_empty())
                 .then_some(defaults.default_attention_tone.as_str())
@@ -1010,6 +1018,22 @@ fn same_tone_name(
         .unwrap_or("WXR")
         .trim()
         .to_ascii_uppercase()
+}
+
+/// Test messages, and alerts that are Minor or ECCC advisories or statements.
+fn is_test_or_advisory(dispatch: &AlertDispatch) -> bool {
+    let info = &dispatch.info;
+    ["RWT", "RMT", "NPT", "DMO"]
+        .iter()
+        .any(|code| dispatch.same_event.eq_ignore_ascii_case(code))
+        || info.severity.eq_ignore_ascii_case("minor")
+        || info.parameters.iter().any(|parameter| {
+            parameter.name.to_ascii_lowercase().ends_with(":alert_type")
+                && matches!(
+                    parameter.value.trim().to_ascii_lowercase().as_str(),
+                    "advisory" | "statement"
+                )
+        })
 }
 
 fn same_duration(expires: &str) -> String {
