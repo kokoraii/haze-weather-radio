@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -1098,6 +1099,30 @@ func (r *Resolver) helloWeatherCodeForProvinceNumber(province string, number str
 		return "", false
 	}
 	return matches[0], true
+}
+
+// helloWeatherCodeForPostal maps a Canadian postal code, or just its forward
+// sortation area, to the one Hello Weather location that owns that FSA.
+func (r *Resolver) helloWeatherCodeForPostal(postal string) (string, bool) {
+	if r == nil {
+		return "", false
+	}
+	fsa := strings.ToUpper(strings.ReplaceAll(postal, " ", ""))
+	if len(fsa) < 3 {
+		return "", false
+	}
+	fsa = fsa[:3]
+	match := ""
+	for code, set := range r.cfg.HelloPostalCodes {
+		if !slices.Contains(set.PostalCodes, fsa) {
+			continue
+		}
+		if match != "" && match != code {
+			return "", false
+		}
+		match = code
+	}
+	return match, match != ""
 }
 
 // helloWeatherShortCodeHasLongerMatch reports whether a typed legacy shortcut

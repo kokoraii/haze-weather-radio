@@ -69,6 +69,10 @@ func (s *Service) handleTwilioResult(writer http.ResponseWriter, request *http.R
 		return
 	}
 	request = s.externalTwilioRequest(request, mediaToken)
+	if len(result.Packages) > 0 {
+		s.writeProductTwiML(writer, request, result.Location, result.Packages, "")
+		return
+	}
 	s.writeLocationMenu(writer, request, result.Location)
 }
 

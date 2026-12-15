@@ -304,7 +304,7 @@ func TestTwilioResultAndMediaTokensAreOpaqueAndLocationBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	location := ResolvedLocation{Source: "hello_weather", Code: "06040", Name: "Saskatoon", Province: "SK", Country: "CA"}
-	token, err := runtime.storeResult(session, location)
+	token, err := runtime.storeResult(session, location, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +339,7 @@ func TestTwilioCallbackCarriesCallBoundMediaGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resultToken, err := runtime.storeResult(session, ResolvedLocation{Source: "hello_weather", Code: "06040"})
+	resultToken, err := runtime.storeResult(session, ResolvedLocation{Source: "hello_weather", Code: "06040"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

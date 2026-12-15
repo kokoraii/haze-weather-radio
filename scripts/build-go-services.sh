@@ -216,7 +216,7 @@ done
 
 managed_scripts="$out_full/managed/scripts"
 mkdir -p "$managed_scripts"
-for script in scripts/tts/chatterbox_infer.py scripts/tts/f5_infer.py scripts/install-whisper-model.sh scripts/install-whisper-model.ps1; do
+for script in scripts/tts/chatterbox_infer.py scripts/tts/f5_infer.py scripts/install-whisper-model.sh scripts/install-whisper-model.ps1 scripts/install-asr-model.sh scripts/install-asr-model.ps1; do
   if [[ -f "$root/$script" ]]; then
     cp "$root/$script" "$managed_scripts/"
   fi

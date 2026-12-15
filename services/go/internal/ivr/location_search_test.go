@@ -317,30 +317,6 @@ func TestLocationSearchFrenchDisplayName(t *testing.T) {
 	}
 }
 
-func TestLocationSearchSessionLocksFirstSubstantiveModality(t *testing.T) {
-	index := testLocationSearchIndex(t)
-	context := locationSearchContext{Region: "SK", Language: "en-CA"}
-	session := newLocationSearchSession(index, context, 700*time.Millisecond)
-	start := time.Unix(100, 0)
-	if !session.FeedDigit("7", start) {
-		t.Fatal("first keypad letter was not accepted")
-	}
-	if session.LockVoice(start.Add(time.Millisecond)) {
-		t.Fatal("later voice onset replaced keypad lock")
-	}
-	if session.Method() != locationSearchT9 {
-		t.Fatalf("unexpected locked method %q", session.Method())
-	}
-
-	voiceFirst := newLocationSearchSession(index, context, 700*time.Millisecond)
-	if !voiceFirst.LockVoice(start) {
-		t.Fatal("voice onset did not lock attempt")
-	}
-	if voiceFirst.FeedDigit("7", start.Add(time.Millisecond)) {
-		t.Fatal("later keypad input replaced voice lock")
-	}
-}
-
 func TestDecideLocationSearchPresentsLargeAmbiguity(t *testing.T) {
 	matches := []locationSearchMatch{
 		{Target: locationSearchTarget{Key: "1"}, Score: 0.90},

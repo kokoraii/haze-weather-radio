@@ -115,12 +115,26 @@ func (s *Service) handleTwilioMedia(writer http.ResponseWriter, request *http.Re
 	readerDone := make(chan error, 1)
 	go func() { readerDone <- media.readLoop(readerCtx, start.SequenceNumber) }()
 
-	location, ok := media.searchLocation(ctx, session.Language, session.Region, session.callerProvince)
-	if !ok {
+	port := twilioLookupPort{conn: media, language: session.Language}
+	location, outcome := s.runLocationLookup(ctx, port, lookupRequest{
+		Language: session.Language, Selector: session.Region, CallerProvince: session.callerProvince,
+	})
+	var packages []string
+	switch outcome {
+	case lookupFound:
+	case lookupGeophysical:
+		feed, feedErr := s.defaultFeedLocation()
+		if feedErr != nil {
+			stopReader()
+			return
+		}
+		feed.Language = fallbackText(session.Language, feed.Language)
+		location, packages = feed, []string{"geophysical_alert"}
+	default:
 		stopReader()
 		return
 	}
-	resultToken, err := s.twilio.storeResult(session, location)
+	resultToken, err := s.twilio.storeResult(session, location, packages)
 	if err != nil {
 		return
 	}
@@ -264,216 +278,75 @@ func validDTMFDigit(digit string) bool {
 	return len(digit) == 1 && strings.Contains("0123456789*#", digit)
 }
 
-func (connection *twilioMediaConnection) searchLocation(ctx context.Context, language string, region string, callerProvince ...string) (ResolvedLocation, bool) {
-	provinceHint := ""
-	if len(callerProvince) > 0 {
-		provinceHint = callerProvince[0]
-	}
-	hint := twilioLocationSearchContext(language, region, provinceHint, connection.service.cfg.IVR.Search.CallerHintEnabled)
-	for attempt := 0; attempt < connection.service.cfg.IVR.Search.MaxAttempts && ctx.Err() == nil; attempt++ {
-		decision, voiceFailed := connection.runSearchAttempt(ctx, language, hint, connection.service.cfg.IVR.Search.voiceEnabled())
-		if voiceFailed {
-			_ = connection.playConfiguredPrompt(ctx, "location_search", "voice_unavailable", language)
-			decision, _ = connection.runSearchAttempt(ctx, language, hint, false)
-		}
-		if location, ok := connection.confirmDecision(ctx, language, decision); ok {
-			return location, true
-		}
-		if decision.Kind == locationSearchRefine {
-			_ = connection.playConfiguredPrompt(ctx, "location_search", "more_detail", language)
-		} else if decision.Kind == locationSearchNoMatch {
-			_ = connection.playConfiguredPrompt(ctx, "location_search", "no_match", language)
-		}
-	}
-	_ = connection.playConfiguredPrompt(ctx, "location_search", "fallback_numeric", language)
-	return ResolvedLocation{}, false
+// twilioLookupPort runs the unified location lookup over a Twilio Media Stream.
+type twilioLookupPort struct {
+	conn     *twilioMediaConnection
+	language string
 }
 
-func twilioLocationSearchContext(language string, regionalSelector string, callerProvince string, callerHintEnabled bool) locationSearchContext {
-	hint := regionalLocationSearchContext(language, regionalSelector)
-	if !hint.ExplicitRegion && callerHintEnabled {
-		hint.Region = searchRegionFromSelector(callerProvince)
-	}
-	return hint
-}
-
-func (connection *twilioMediaConnection) runSearchAttempt(ctx context.Context, language string, hint locationSearchContext, allowVoice bool) (locationSearchDecision, bool) {
-	session := newLocationSearchSession(connection.service.searchIndex, hint, connection.service.cfg.IVR.Search.MultitapWindow)
-	attemptCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	connection.drainFrames()
-	var capture voiceCapture
-	if allowVoice {
-		capture = startAdaptiveVoiceCapture(attemptCtx, connection.frames, connection.service.cfg.IVR.Search)
-	}
-	input := connection.playSearchPrompt(attemptCtx, language, capture.Onset)
-	if input.voice {
-		session.LockVoice(input.onset)
-	} else if input.digit != "" {
-		session.FeedDigit(input.digit, time.Now())
-	}
-	if session.Method() == "" {
-		input = connection.waitModality(attemptCtx, capture.Onset, 10*time.Second)
-		if input.voice {
-			session.LockVoice(input.onset)
-		} else if input.digit != "" {
-			session.FeedDigit(input.digit, time.Now())
-		}
-	}
-	switch session.Method() {
-	case locationSearchVoice:
-		connection.service.metrics.SearchVoice.Add(1)
-		captured, ok := waitCapturedVoice(attemptCtx, capture.Done)
-		if !ok {
-			return locationSearchDecision{Kind: locationSearchNoMatch}, true
-		}
-		transcript, err := connection.service.transcribeSearchAudio(attemptCtx, captured, language, hint.Region)
-		if err != nil {
-			connection.service.metrics.ASRFailures.Add(1)
-			return locationSearchDecision{Kind: locationSearchNoMatch}, true
-		}
-		return session.VoiceDecision(transcript), false
-	case locationSearchT9, locationSearchMultitap:
-		cancel()
-		decision := connection.collectKeypad(ctx, session)
-		if session.Method() == locationSearchMultitap {
-			connection.service.metrics.SearchMultitap.Add(1)
-		} else {
-			connection.service.metrics.SearchT9.Add(1)
-		}
-		return decision, false
-	default:
-		return locationSearchDecision{Kind: locationSearchNoMatch}, false
-	}
-}
-
-func (connection *twilioMediaConnection) playSearchPrompt(ctx context.Context, language string, onset <-chan time.Time) sipSearchInput {
-	mark, err := connection.sendConfiguredPrompt(ctx, "location_search", "main", language)
+func (p twilioLookupPort) Prompt(ctx context.Context, menuID string, lineKey string, values map[string]string, onset <-chan time.Time) lookupInput {
+	mark, err := p.conn.sendConfiguredPrompt(ctx, menuID, lineKey, values)
 	if err != nil {
-		return sipSearchInput{}
+		return lookupInput{}
 	}
 	for {
 		select {
 		case <-ctx.Done():
-			return sipSearchInput{}
+			return lookupInput{}
 		case at := <-onset:
 			if !at.IsZero() {
-				_ = connection.clear(ctx)
-				return sipSearchInput{voice: true, onset: at}
+				_ = p.conn.clear(ctx)
+				return lookupInput{voice: true, onset: at}
 			}
-		case digit := <-connection.digits:
-			if len(digit) == 1 && digit[0] >= '2' && digit[0] <= '9' {
-				_ = connection.clear(ctx)
-				return sipSearchInput{digit: digit}
+		case digit := <-p.conn.digits:
+			if validDTMFDigit(digit) {
+				_ = p.conn.clear(ctx)
+				return lookupInput{digit: digit}
 			}
-		case played := <-connection.marks:
+		case played := <-p.conn.marks:
 			if played == mark {
-				return sipSearchInput{}
+				return lookupInput{}
 			}
 		}
 	}
 }
 
-func (connection *twilioMediaConnection) waitModality(ctx context.Context, onset <-chan time.Time, timeout time.Duration) sipSearchInput {
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return sipSearchInput{}
-		case at := <-onset:
-			if !at.IsZero() {
-				return sipSearchInput{voice: true, onset: at}
-			}
-		case digit := <-connection.digits:
-			if len(digit) == 1 && digit[0] >= '2' && digit[0] <= '9' {
-				return sipSearchInput{digit: digit}
-			}
-		case <-timer.C:
-			return sipSearchInput{}
-		}
-	}
+func (p twilioLookupPort) Say(ctx context.Context, menuID string, lineKey string, values map[string]string) {
+	_ = p.conn.playConfiguredPrompt(ctx, menuID, lineKey, values)
 }
 
-func (connection *twilioMediaConnection) collectKeypad(ctx context.Context, session *locationSearchSession) locationSearchDecision {
-	idle := time.NewTimer(connection.service.cfg.IVR.Search.IdleSubmit)
-	defer idle.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return locationSearchDecision{Kind: locationSearchNoMatch}
-		case digit := <-connection.digits:
-			if digit == "#" {
-				return session.KeypadDecision()
-			}
-			if session.FeedDigit(digit, time.Now()) {
-				resetTimer(idle, connection.service.cfg.IVR.Search.IdleSubmit)
-			}
-		case <-idle.C:
-			return session.KeypadDecision()
-		}
-	}
+func (p twilioLookupPort) Ask(ctx context.Context, lineKey string, text string, timeout time.Duration) (string, bool) {
+	return p.conn.playTextAndWaitDigit(ctx, lineKey, text, p.language, timeout)
 }
 
-func (connection *twilioMediaConnection) confirmDecision(ctx context.Context, language string, decision locationSearchDecision) (ResolvedLocation, bool) {
-	switch decision.Kind {
-	case locationSearchAccept:
-		connection.service.metrics.SearchAccepted.Add(1)
-		return localizedSearchLocation(decision.Matches[0], language), true
-	case locationSearchConfirm:
-		connection.service.metrics.SearchConfirmations.Add(1)
-		match := decision.Matches[0]
-		digit, ok := connection.playTextAndWaitDigit(ctx, "search-confirm", localizedConfirmPrompt(language, match.DisplayName, match.Target.Location.Province), language, 8*time.Second)
-		if ok && digit == "1" {
-			connection.service.metrics.SearchAccepted.Add(1)
-			return localizedSearchLocation(match, language), true
-		}
-	case locationSearchChoices:
-		connection.service.metrics.SearchAmbiguities.Add(1)
-		if len(decision.Matches) == 0 {
-			return ResolvedLocation{}, false
-		}
-		current := 0
-		for ctx.Err() == nil {
-			digit, ok := connection.playTextAndWaitDigit(ctx, "search-choices", localizedAmbiguityPrompt(language, decision.Matches[current]), language, 10*time.Second)
-			if !ok {
-				return ResolvedLocation{}, false
-			}
-			var action locationSearchChoiceAction
-			current, action = advanceLocationSearchChoice(current, len(decision.Matches), digit)
-			switch action {
-			case locationSearchChoiceBack:
-				return ResolvedLocation{}, false
-			case locationSearchChoiceAccept:
-				connection.service.metrics.SearchAccepted.Add(1)
-				return localizedSearchLocation(decision.Matches[current], language), true
-			}
-		}
-	case locationSearchRefine:
-		connection.service.metrics.SearchAmbiguities.Add(1)
-	default:
-		connection.service.metrics.SearchNoMatch.Add(1)
-	}
-	return ResolvedLocation{}, false
+func (p twilioLookupPort) Digits() <-chan string { return p.conn.digits }
+
+func (p twilioLookupPort) StartVoice() <-chan pcmFrame {
+	p.conn.drainFrames()
+	return p.conn.frames
 }
 
-func (connection *twilioMediaConnection) playConfiguredPrompt(ctx context.Context, menuID string, lineKey string, language string) error {
-	mark, err := connection.sendConfiguredPrompt(ctx, menuID, lineKey, language)
+// StopVoice has nothing to release: inbound media keeps flowing into the
+// bounded frame buffer, which StartVoice drains.
+func (p twilioLookupPort) StopVoice() {}
+
+func (connection *twilioMediaConnection) playConfiguredPrompt(ctx context.Context, menuID string, lineKey string, values map[string]string) error {
+	mark, err := connection.sendConfiguredPrompt(ctx, menuID, lineKey, values)
 	if err != nil {
 		return err
 	}
 	return connection.waitMark(ctx, mark)
 }
 
-func (connection *twilioMediaConnection) sendConfiguredPrompt(ctx context.Context, menuID string, lineKey string, language string) (string, error) {
+func (connection *twilioMediaConnection) sendConfiguredPrompt(ctx context.Context, menuID string, lineKey string, values map[string]string) (string, error) {
 	if connection.promptPCMU != nil {
-		raw, err := connection.promptPCMU(ctx, menuID, lineKey, language)
+		raw, err := connection.promptPCMU(ctx, menuID, lineKey, values["lang"])
 		if err != nil {
 			return "", err
 		}
 		return connection.sendPCMU(ctx, raw)
 	}
-	values := connection.service.promptValues(map[string]string{"lang": language})
+	values = connection.service.promptValues(values)
 	audio, ok := connection.service.staticPromptAudio(menuID, lineKey, values)
 	if !ok {
 		var err error

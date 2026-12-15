@@ -93,51 +93,33 @@ func TestLocalizedChoicePromptReadsOnlyCurrentCandidate(t *testing.T) {
 	}
 }
 
-func TestRegionalLocationSearchContext(t *testing.T) {
+func TestNewLookupScopeFiltersOnChosenRegionOnly(t *testing.T) {
 	t.Parallel()
-
-	tests := []struct {
-		name         string
-		selector     string
-		wantRegion   string
-		wantExplicit bool
-	}{
-		{name: "regional line", selector: "SK", wantRegion: "SK", wantExplicit: true},
-		{name: "nationwide line", selector: "", wantRegion: "", wantExplicit: false},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-			got := regionalLocationSearchContext("fr-CA", test.selector)
-			if got.Region != test.wantRegion || got.ExplicitRegion != test.wantExplicit {
-				t.Fatalf("regionalLocationSearchContext(%q) = region %q explicit %t, want %q %t", test.selector, got.Region, got.ExplicitRegion, test.wantRegion, test.wantExplicit)
-			}
-			if got.Language != "fr-CA" {
-				t.Fatalf("regionalLocationSearchContext(%q) language = %q, want fr-CA", test.selector, got.Language)
-			}
-		})
-	}
-}
-
-func TestSIPLocationSearchContextUsesCallerOnlyAsSoftHint(t *testing.T) {
 	tests := []struct {
 		name           string
 		selector       string
 		callerProvince string
-		enabled        bool
+		hintEnabled    bool
 		wantRegion     string
 		wantExplicit   bool
 	}{
-		{name: "nationwide caller hint", callerProvince: "ON", enabled: true, wantRegion: "ON"},
-		{name: "disabled caller hint", callerProvince: "ON", enabled: false},
-		{name: "regional line wins", selector: "SK", callerProvince: "ON", enabled: true, wantRegion: "SK", wantExplicit: true},
+		{name: "regional line", selector: "SK", wantRegion: "SK", wantExplicit: true},
+		{name: "province digit", selector: "6", wantRegion: "SK", wantExplicit: true},
+		{name: "multi-province digit has no single filter", selector: "1"},
+		{name: "spoken US state", selector: "TX", wantRegion: "TX", wantExplicit: true},
+		{name: "nationwide caller hint stays soft", callerProvince: "ON", hintEnabled: true, wantRegion: "ON"},
+		{name: "caller hint disabled", callerProvince: "ON"},
+		{name: "chosen region wins over caller", selector: "SK", callerProvince: "ON", hintEnabled: true, wantRegion: "SK", wantExplicit: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			hint := sipLocationSearchContext("en-CA", test.selector, test.callerProvince, test.enabled)
-			if hint.Region != test.wantRegion || hint.ExplicitRegion != test.wantExplicit {
-				t.Fatalf("context = %#v, want region %q explicit=%v", hint, test.wantRegion, test.wantExplicit)
+			t.Parallel()
+			scope := newLookupScope("fr-CA", test.selector, test.callerProvince, test.hintEnabled)
+			if scope.Search.Region != test.wantRegion || scope.Search.ExplicitRegion != test.wantExplicit {
+				t.Fatalf("scope = %#v, want region %q explicit %t", scope.Search, test.wantRegion, test.wantExplicit)
+			}
+			if scope.Search.Language != "fr-CA" || scope.Selector != test.selector {
+				t.Fatalf("scope lost language or selector: %#v", scope)
 			}
 		})
 	}

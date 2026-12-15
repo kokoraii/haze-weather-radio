@@ -12,6 +12,29 @@ type Transcriber interface {
 	Transcribe(ctx context.Context, audioPath string, language string, prompt string) (string, error)
 }
 
+// runtimeTranscriber is a provider that owns native or process resources.
+type runtimeTranscriber interface {
+	Transcriber
+	Close()
+}
+
+// newRuntimeTranscriber starts the configured local provider: sherpa-onnx in
+// process, or the whisper-server sidecar.
+func newRuntimeTranscriber(ctx context.Context, cfg Config) (runtimeTranscriber, error) {
+	if cfg.Provider == providerLocalWhisper {
+		whisper, err := newLocalWhisperTranscriber(ctx, cfg)
+		if err != nil {
+			return nil, err
+		}
+		return whisper, nil
+	}
+	sherpa, err := newSherpaTranscriber(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return sherpa, nil
+}
+
 type providerFailure struct {
 	code           string
 	retryable      bool
@@ -21,9 +44,9 @@ type providerFailure struct {
 
 func (e *providerFailure) Error() string {
 	if e.cause == nil {
-		return fmt.Sprintf("local Whisper failure: %s", e.code)
+		return fmt.Sprintf("ASR provider failure: %s", e.code)
 	}
-	return fmt.Sprintf("local Whisper failure: %s: %v", e.code, e.cause)
+	return fmt.Sprintf("ASR provider failure: %s: %v", e.code, e.cause)
 }
 
 func (e *providerFailure) Unwrap() error {

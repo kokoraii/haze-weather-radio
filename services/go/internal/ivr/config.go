@@ -442,7 +442,7 @@ func normalizeIVRConfig(cfg *Config) {
 		cfg.Search.SpoolDir = "runtime/ivr/asr"
 	}
 	cfg.Search.MultitapWindow = parsePositiveDuration(cfg.Search.MultitapWindowRaw, 700*time.Millisecond)
-	cfg.Search.IdleSubmit = parsePositiveDuration(cfg.Search.IdleSubmitRaw, 2500*time.Millisecond)
+	cfg.Search.IdleSubmit = parsePositiveDuration(cfg.Search.IdleSubmitRaw, 4*time.Second)
 	cfg.Search.ASRTimeout = parsePositiveDuration(cfg.Search.ASRTimeoutRaw, 18*time.Second)
 	if cfg.Search.MaxAttempts <= 0 || cfg.Search.MaxAttempts > 2 {
 		cfg.Search.MaxAttempts = 2

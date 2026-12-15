@@ -612,10 +612,10 @@ try {
     }
     $ManagedOut = Join-Path $OutFull "managed"
     New-Item -ItemType Directory -Force -Path $ManagedOut | Out-Null
-    if ((Test-Path -LiteralPath "scripts/tts/chatterbox_infer.py") -or (Test-Path -LiteralPath "scripts/tts/f5_infer.py") -or (Test-Path -LiteralPath "scripts/install-whisper-model.ps1")) {
+    if ((Test-Path -LiteralPath "scripts/tts/chatterbox_infer.py") -or (Test-Path -LiteralPath "scripts/tts/f5_infer.py") -or (Test-Path -LiteralPath "scripts/install-whisper-model.ps1") -or (Test-Path -LiteralPath "scripts/install-asr-model.ps1")) {
         $ManagedScripts = Join-Path $ManagedOut "scripts"
         New-Item -ItemType Directory -Force -Path $ManagedScripts | Out-Null
-        foreach ($Script in @("scripts/tts/chatterbox_infer.py", "scripts/tts/f5_infer.py", "scripts/install-whisper-model.sh", "scripts/install-whisper-model.ps1")) {
+        foreach ($Script in @("scripts/tts/chatterbox_infer.py", "scripts/tts/f5_infer.py", "scripts/install-whisper-model.sh", "scripts/install-whisper-model.ps1", "scripts/install-asr-model.sh", "scripts/install-asr-model.ps1")) {
             if (Test-Path -LiteralPath $Script) {
                 Copy-Item -LiteralPath $Script -Destination $ManagedScripts -Force
             }
@@ -624,7 +624,7 @@ try {
 
     New-Item -ItemType Directory -Force -Path (Join-Path $OutFull "audio") | Out-Null
 
-    foreach ($Dir in @("audio/_uploads", "audio/_previews", "bin", "logs", "runtime", "runtime/audio/alerts", "runtime/audio/playlist", "runtime/audio/playout", "runtime/audio/tts", "runtime/feeds", "runtime/models/whisper", "runtime/playlists", "runtime/queues/alerts", "runtime/state")) {
+    foreach ($Dir in @("audio/_uploads", "audio/_previews", "bin", "logs", "runtime", "runtime/audio/alerts", "runtime/audio/playlist", "runtime/audio/playout", "runtime/audio/tts", "runtime/feeds", "runtime/models/asr", "runtime/models/whisper", "runtime/playlists", "runtime/queues/alerts", "runtime/state")) {
         New-Item -ItemType Directory -Force -Path (Join-Path $OutFull $Dir) | Out-Null
     }
 

@@ -18,10 +18,15 @@ const (
 	defaultQueueSize             = 32
 	defaultTimeout               = 15 * time.Second
 	defaultMaxAudioBytes         = 600 * 1024
-	defaultProvider              = "local_whisper"
-	defaultModel                 = "base-q5_1"
-	defaultModelPath             = "runtime/models/whisper/ggml-base-q5_1.bin"
-	defaultModelSHA256           = "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898"
+	providerSherpaONNX           = "sherpa_onnx"
+	providerLocalWhisper         = "local_whisper"
+	defaultProvider              = providerSherpaONNX
+	defaultSherpaModel           = "parakeet-tdt-0.6b-v3-int8"
+	defaultSherpaModelDir        = "runtime/models/asr/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
+	defaultSherpaModelType       = "nemo_transducer"
+	defaultWhisperModel          = "base-q5_1"
+	defaultWhisperModelPath      = "runtime/models/whisper/ggml-base-q5_1.bin"
+	defaultWhisperModelSHA256    = "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898"
 	defaultRuntimeExecutable     = "bin/whisper-server"
 	defaultRuntimeThreads        = 4
 	defaultRuntimeStartupTimeout = 60 * time.Second
@@ -42,11 +47,15 @@ type rootConfig struct {
 	} `yaml:"services"`
 }
 
-// Config contains bounded worker and private spool settings.
+// Config contains bounded worker and private spool settings. ModelDir and
+// ModelType configure sherpa_onnx; ModelPath, ModelSHA256 and
+// RuntimeExecutable configure local_whisper.
 type Config struct {
 	Enabled                  bool   `yaml:"enabled"`
 	Provider                 string `yaml:"provider"`
 	Model                    string `yaml:"model"`
+	ModelDir                 string `yaml:"model_dir"`
+	ModelType                string `yaml:"model_type"`
 	ModelPath                string `yaml:"model_path"`
 	ModelSHA256              string `yaml:"model_sha256"`
 	RuntimeExecutable        string `yaml:"runtime_executable"`
@@ -79,21 +88,46 @@ func loadConfig(path string) (Config, error) {
 	cfg := root.Services.Go.ASR
 	cfg.Provider = normalizeLocalProvider(cfg.Provider)
 	if cfg.Provider == "" {
-		return Config{}, fmt.Errorf("ASR provider must be local_whisper; hosted providers are not supported")
+		return Config{}, fmt.Errorf("ASR provider must be sherpa_onnx or local_whisper; hosted providers are not supported")
 	}
-	if strings.TrimSpace(cfg.Model) == "" {
-		cfg.Model = defaultModel
+	configDir := filepath.Dir(filepath.Clean(path))
+	switch cfg.Provider {
+	case providerSherpaONNX:
+		if strings.TrimSpace(cfg.Model) == "" {
+			cfg.Model = defaultSherpaModel
+		}
+		if strings.TrimSpace(cfg.ModelDir) == "" {
+			cfg.ModelDir = defaultSherpaModelDir
+		}
+		cfg.ModelDir = resolveConfigRelativePath(configDir, cfg.ModelDir)
+		cfg.ModelType = strings.ToLower(strings.TrimSpace(cfg.ModelType))
+		if cfg.ModelType == "" {
+			cfg.ModelType = defaultSherpaModelType
+		}
+		if cfg.ModelType != "nemo_transducer" && cfg.ModelType != "transducer" {
+			return Config{}, fmt.Errorf("sherpa_onnx model_type must be nemo_transducer or transducer, not %q", cfg.ModelType)
+		}
+	case providerLocalWhisper:
+		if strings.TrimSpace(cfg.Model) == "" {
+			cfg.Model = defaultWhisperModel
+		}
+		if strings.TrimSpace(cfg.ModelPath) == "" {
+			cfg.ModelPath = defaultWhisperModelPath
+		}
+		cfg.ModelPath = resolveConfigRelativePath(configDir, cfg.ModelPath)
+		if strings.TrimSpace(cfg.ModelSHA256) == "" && cfg.Model == defaultWhisperModel {
+			cfg.ModelSHA256 = defaultWhisperModelSHA256
+		}
+		if strings.TrimSpace(cfg.RuntimeExecutable) == "" {
+			cfg.RuntimeExecutable = defaultRuntimeExecutable
+		}
+		if runtime.GOOS == "windows" && filepath.Ext(cfg.RuntimeExecutable) == "" {
+			cfg.RuntimeExecutable += ".exe"
+		}
+		cfg.RuntimeExecutable = resolveConfigRelativePath(configDir, cfg.RuntimeExecutable)
 	}
 	if !validModelLabel(cfg.Model) {
 		return Config{}, fmt.Errorf("invalid ASR model label %q", cfg.Model)
-	}
-	configDir := filepath.Dir(filepath.Clean(path))
-	if strings.TrimSpace(cfg.ModelPath) == "" {
-		cfg.ModelPath = defaultModelPath
-	}
-	cfg.ModelPath = resolveConfigRelativePath(configDir, cfg.ModelPath)
-	if strings.TrimSpace(cfg.ModelSHA256) == "" && cfg.Model == defaultModel {
-		cfg.ModelSHA256 = defaultModelSHA256
 	}
 	cfg.ModelSHA256 = strings.ToLower(strings.TrimSpace(cfg.ModelSHA256))
 	if cfg.ModelSHA256 != "" {
@@ -102,24 +136,17 @@ func loadConfig(path string) (Config, error) {
 			return Config{}, fmt.Errorf("ASR model_sha256 must contain exactly 64 hexadecimal characters")
 		}
 	}
-	if strings.TrimSpace(cfg.RuntimeExecutable) == "" {
-		cfg.RuntimeExecutable = defaultRuntimeExecutable
-	}
-	if runtime.GOOS == "windows" && filepath.Ext(cfg.RuntimeExecutable) == "" {
-		cfg.RuntimeExecutable += ".exe"
-	}
-	cfg.RuntimeExecutable = resolveConfigRelativePath(configDir, cfg.RuntimeExecutable)
 	if cfg.RuntimeThreads <= 0 {
 		cfg.RuntimeThreads = defaultRuntimeThreads
 	}
 	if cfg.RuntimeThreads > maxRuntimeThreads {
-		return Config{}, fmt.Errorf("local Whisper is limited to %d inference threads", maxRuntimeThreads)
+		return Config{}, fmt.Errorf("ASR is limited to %d inference threads", maxRuntimeThreads)
 	}
 	cfg.RuntimeStartupTimeout = defaultRuntimeStartupTimeout
 	if value := strings.TrimSpace(cfg.RuntimeStartupTimeoutRaw); value != "" {
 		parsed, parseErr := time.ParseDuration(value)
 		if parseErr != nil || parsed <= 0 {
-			return Config{}, fmt.Errorf("invalid local Whisper startup timeout %q", value)
+			return Config{}, fmt.Errorf("invalid ASR runtime startup timeout %q", value)
 		}
 		cfg.RuntimeStartupTimeout = parsed
 	}
@@ -165,8 +192,10 @@ func normalizeLocalProvider(provider string) string {
 	provider = strings.ToLower(strings.TrimSpace(provider))
 	provider = strings.NewReplacer("-", "_", ".", "_").Replace(provider)
 	switch provider {
-	case "", "local", "local_whisper", "whisper_cpp":
-		return defaultProvider
+	case "", "sherpa", "sherpa_onnx", "parakeet":
+		return providerSherpaONNX
+	case "local", "local_whisper", "whisper", "whisper_cpp":
+		return providerLocalWhisper
 	default:
 		return ""
 	}

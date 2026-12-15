@@ -933,29 +933,40 @@ func (c *sipCall) sendBYE() {
 	})
 }
 
+// menuLoop runs the unified location lookup, then the location menu, until
+// the caller hangs up, goes silent, or gives up finding a location.
 func (c *sipCall) menuLoop() {
-	language := c.service.cfg.IVR.DefaultLanguage
-	directProvince := c.line.directProvince()
-	chosen, ok := c.selectCallLanguage()
+	language, ok := c.selectCallLanguage()
 	if !ok {
 		return
 	}
-	language = chosen
+	request := lookupRequest{Language: language, Selector: c.line.directProvince(), CallerProvince: c.callerProvince}
 	for c.ctx.Err() == nil {
-		entry, _ := c.service.cfg.Prompts.Menu("entry")
-		lineKey := c.service.menuMainLine("entry", "")
-		values := c.service.promptValues(map[string]string{"lang": language})
-		var location ResolvedLocation
-		if directProvince != "" {
-			location, ok = c.collectLocationNumber(language, directProvince)
-		} else {
-			location, ok = c.collectLocationWithPrompt(language, "entry", lineKey, values, entry.Timeout)
-		}
-		if !ok {
+		location, outcome := c.service.runLocationLookup(c.ctx, sipLookupPort{call: c}, request)
+		switch outcome {
+		case lookupFound:
+			c.locationMenu(location)
+		case lookupGeophysical:
+			c.playGeophysicalAlert(language)
+		case lookupNoInput:
+			c.timeoutHangup()
+			return
+		default:
+			c.playPrompt("", "goodbye", nil)
+			c.hangup()
 			return
 		}
-		c.locationMenu(location)
 	}
+}
+
+func (c *sipCall) playGeophysicalAlert(language string) {
+	location, err := c.service.defaultFeedLocation()
+	if err != nil {
+		c.playPrompt("weather_product", "unavailable", nil)
+		return
+	}
+	location.Language = language
+	_ = c.playProduct(location, []string{"geophysical_alert"})
 }
 
 func (c *sipCall) selectCallLanguage() (string, bool) {
@@ -986,98 +997,6 @@ func (c *sipCall) selectCallLanguage() (string, bool) {
 	}
 	c.timeoutHangup()
 	return "", false
-}
-
-func (c *sipCall) collectLocation(language string) (ResolvedLocation, bool) {
-	return c.collectLocationWithPrompt(language, "location_code", "main", nil, 0)
-}
-
-func (c *sipCall) collectLocationWithPrompt(language string, menuID string, lineKey string, values map[string]string, timeout time.Duration) (ResolvedLocation, bool) {
-	menu, _ := c.service.cfg.Prompts.Menu("location_code")
-	if timeout <= 0 {
-		timeout = menu.Timeout
-	}
-	attempts := maxInt(1, menu.Retries+1)
-	for attempt := 0; attempt < attempts && c.ctx.Err() == nil; attempt++ {
-		firstDigit, interrupted := c.playPromptForDigit(menuID, lineKey, values)
-		var code string
-		var search bool
-		var ok bool
-		if interrupted {
-			code, search, ok = c.collectLocationInput(timeout, firstDigit)
-		} else {
-			code, search, ok = c.collectLocationInput(timeout, "")
-		}
-		if !ok {
-			c.timeoutHangup()
-			return ResolvedLocation{}, false
-		}
-		if search {
-			if location, found := c.searchLocation(language, ""); found {
-				return location, true
-			}
-			continue
-		}
-		if code == "0" {
-			location, err := c.service.defaultFeedLocation()
-			if err != nil {
-				c.playPrompt("weather_product", "unavailable", nil)
-				return ResolvedLocation{}, false
-			}
-			location.Language = language
-			_ = c.playProduct(location, []string{"geophysical_alert"})
-			continue
-		}
-		location, err := c.service.resolveLocation(code)
-		if err == nil {
-			location.Language = language
-			return location, true
-		}
-		if isProvinceDigit(code) {
-			location, ok := c.collectLocationNumber(language, code)
-			if ok {
-				return location, true
-			}
-			return ResolvedLocation{}, false
-		}
-		c.playPrompt("error", "invalid_code", nil)
-	}
-	return ResolvedLocation{}, false
-}
-
-func (c *sipCall) collectLocationNumber(language string, province string) (ResolvedLocation, bool) {
-	menu, _ := c.service.cfg.Prompts.Menu("location_number")
-	for attempt := 0; attempt < maxInt(1, menu.Retries+1) && c.ctx.Err() == nil; attempt++ {
-		firstDigit, interrupted := c.playPromptForDigit("location_number", "main", map[string]string{"province": provinceDigitDisplayName(province)})
-		initial := ""
-		if interrupted {
-			initial = firstDigit
-		}
-		number, search, ok := c.collectLocationNumberInput(menu.Timeout, province, initial)
-		if !ok {
-			c.timeoutHangup()
-			return ResolvedLocation{}, false
-		}
-		if search {
-			if location, found := c.searchLocation(language, province); found {
-				return location, true
-			}
-			continue
-		}
-		code, codeOK := c.service.resolver.helloWeatherCodeForProvinceNumber(province, number)
-		if !codeOK {
-			c.playPrompt("error", "invalid_code", nil)
-			continue
-		}
-		location, err := c.service.resolveLocation(code)
-		if err != nil {
-			c.playPrompt("error", "invalid_code", nil)
-			continue
-		}
-		location.Language = language
-		return location, true
-	}
-	return ResolvedLocation{}, false
 }
 
 func (c *sipCall) locationMenu(location ResolvedLocation) {
@@ -1613,181 +1532,6 @@ func (c *sipCall) collectDigits(timeout time.Duration, initial string) (string, 
 			return builder.String(), builder.Len() > 0
 		}
 	}
-}
-
-func (c *sipCall) collectLocationInput(timeout time.Duration, initial string) (string, bool, bool) {
-	if timeout <= 0 {
-		timeout = time.Duration(c.service.cfg.IVR.DigitTimeoutSeconds) * time.Second
-	}
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	var submitTimer *time.Timer
-	var submit <-chan time.Time
-	stopSubmitTimer := func() {
-		if submitTimer == nil {
-			return
-		}
-		if !submitTimer.Stop() {
-			select {
-			case <-submitTimer.C:
-			default:
-			}
-		}
-		submitTimer = nil
-		submit = nil
-	}
-	defer stopSubmitTimer()
-	var builder strings.Builder
-	processDigit := func(digit string) (done bool, geophysical bool, ok bool) {
-		switch digit {
-		case "":
-			return false, false, false
-		case "*":
-			if builder.Len() == 0 {
-				return true, true, true
-			}
-			builder.Reset()
-			stopSubmitTimer()
-			return false, false, false
-		case "#":
-			return true, false, builder.Len() > 0
-		default:
-			if len(digit) == 1 && digit[0] >= '0' && digit[0] <= '9' {
-				builder.WriteString(digit)
-				if builder.Len() >= 12 {
-					return true, false, true
-				}
-			}
-		}
-		if delay, valid := c.locationCodeAutoSubmitDelay(builder.String(), builder.String()); valid {
-			stopSubmitTimer()
-			submitTimer = time.NewTimer(delay)
-			submit = submitTimer.C
-		} else {
-			stopSubmitTimer()
-		}
-		return false, false, false
-	}
-	if done, geophysical, ok := processDigit(initial); done {
-		return builder.String(), geophysical, ok
-	}
-	for {
-		select {
-		case <-c.ctx.Done():
-			return "", false, false
-		case digit := <-c.digits:
-			if !timer.Stop() {
-				select {
-				case <-timer.C:
-				default:
-				}
-			}
-			timer.Reset(timeout)
-			if done, geophysical, ok := processDigit(digit); done {
-				return builder.String(), geophysical, ok
-			}
-		case <-submit:
-			return builder.String(), false, builder.Len() > 0
-		case <-timer.C:
-			return builder.String(), false, builder.Len() > 0
-		}
-	}
-}
-
-func (c *sipCall) collectLocationNumberInput(timeout time.Duration, province string, initial string) (string, bool, bool) {
-	if timeout <= 0 {
-		timeout = time.Duration(c.service.cfg.IVR.DigitTimeoutSeconds) * time.Second
-	}
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	var submitTimer *time.Timer
-	var submit <-chan time.Time
-	stopSubmitTimer := func() {
-		if submitTimer == nil {
-			return
-		}
-		if !submitTimer.Stop() {
-			select {
-			case <-submitTimer.C:
-			default:
-			}
-		}
-		submitTimer = nil
-		submit = nil
-	}
-	defer stopSubmitTimer()
-	var builder strings.Builder
-	processDigit := func(digit string) (done bool, search bool, ok bool) {
-		switch digit {
-		case "":
-			return false, false, false
-		case "*":
-			return true, true, true
-		case "#":
-			return true, false, builder.Len() > 0
-		default:
-			if len(digit) == 1 && digit[0] >= '0' && digit[0] <= '9' && builder.Len() < 5 {
-				builder.WriteString(digit)
-			}
-		}
-		if code, ok := c.service.resolver.helloWeatherCodeForProvinceNumber(province, builder.String()); ok {
-			if delay, valid := c.locationCodeAutoSubmitDelay(builder.String(), code); valid {
-				stopSubmitTimer()
-				submitTimer = time.NewTimer(delay)
-				submit = submitTimer.C
-			} else {
-				stopSubmitTimer()
-			}
-		} else {
-			stopSubmitTimer()
-		}
-		return false, false, false
-	}
-	if done, search, ok := processDigit(initial); done {
-		return builder.String(), search, ok
-	}
-	for {
-		select {
-		case <-c.ctx.Done():
-			return "", false, false
-		case digit := <-c.digits:
-			if !timer.Stop() {
-				select {
-				case <-timer.C:
-				default:
-				}
-			}
-			timer.Reset(timeout)
-			if done, search, ok := processDigit(digit); done {
-				return builder.String(), search, ok
-			}
-		case <-submit:
-			return builder.String(), false, builder.Len() > 0
-		case <-timer.C:
-			return builder.String(), false, builder.Len() > 0
-		}
-	}
-}
-
-func (c *sipCall) locationCodeCurrentlyValid(code string) bool {
-	if strings.TrimSpace(code) == "" || c == nil || c.service == nil {
-		return false
-	}
-	if c.service.resolver != nil {
-		return c.service.resolver.CanAutoSubmitCallerCode(code)
-	}
-	_, err := c.service.resolveLocation(code)
-	return err == nil
-}
-
-func (c *sipCall) locationCodeAutoSubmitDelay(typedCode string, resolvedCode string) (time.Duration, bool) {
-	if !c.locationCodeCurrentlyValid(resolvedCode) {
-		return 0, false
-	}
-	if c != nil && c.service != nil && c.service.resolver != nil && c.service.resolver.IsFullHelloWeatherCode(typedCode) {
-		return sipFullHelloAutoSubmitDelay, true
-	}
-	return sipLocationAutoSubmitDelay, true
 }
 
 func appendCollectedDigit(builder *strings.Builder, digit string) (bool, bool) {

@@ -435,7 +435,7 @@ done
 mkdir -p "$out_full/managed"
 managed_scripts="$out_full/managed/scripts"
 mkdir -p "$managed_scripts"
-for script in scripts/tts/chatterbox_infer.py scripts/tts/f5_infer.py scripts/install-whisper-model.sh scripts/install-whisper-model.ps1; do
+for script in scripts/tts/chatterbox_infer.py scripts/tts/f5_infer.py scripts/install-whisper-model.sh scripts/install-whisper-model.ps1 scripts/install-asr-model.sh scripts/install-asr-model.ps1; do
   if [[ -f "$root/$script" ]]; then
     cp "$root/$script" "$managed_scripts/"
   fi
@@ -444,7 +444,7 @@ printf '%s\n' "Haze Weather Radio runtime directory" > "$out_full/.haze-runtime"
 
 mkdir -p "$out_full/audio"
 
-for dir in audio/_uploads audio/_previews bin logs runtime runtime/audio/alerts runtime/audio/playlist runtime/audio/playout runtime/audio/tts runtime/feeds runtime/models/whisper runtime/playlists runtime/queues/alerts runtime/state; do
+for dir in audio/_uploads audio/_previews bin logs runtime runtime/audio/alerts runtime/audio/playlist runtime/audio/playout runtime/audio/tts runtime/feeds runtime/models/asr runtime/models/whisper runtime/playlists runtime/queues/alerts runtime/state; do
   mkdir -p "$out_full/$dir"
 done
 

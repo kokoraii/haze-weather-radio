@@ -49,8 +49,10 @@ type twilioLocationResult struct {
 	AccountSID string
 	CallSID    string
 	Location   ResolvedLocation
-	ExpiresAt  time.Time
-	Used       bool
+	// Packages, when set, plays these products instead of the location menu.
+	Packages  []string
+	ExpiresAt time.Time
+	Used      bool
 }
 
 type twilioMediaGrant struct {
@@ -206,7 +208,7 @@ func (runtime *twilioRuntime) recoverySession(token string, accountSID string, c
 	return &clone, true
 }
 
-func (runtime *twilioRuntime) storeResult(session *twilioPendingSession, location ResolvedLocation) (string, error) {
+func (runtime *twilioRuntime) storeResult(session *twilioPendingSession, location ResolvedLocation, packages []string) (string, error) {
 	if runtime == nil || session == nil {
 		return "", fmt.Errorf("Twilio search session is unavailable")
 	}
@@ -223,7 +225,7 @@ func (runtime *twilioRuntime) storeResult(session *twilioPendingSession, locatio
 	}
 	runtime.results[token] = &twilioLocationResult{
 		Token: token, AccountSID: session.AccountSID, CallSID: session.CallSID,
-		Location: location, ExpiresAt: expires,
+		Location: location, Packages: packages, ExpiresAt: expires,
 	}
 	return token, nil
 }

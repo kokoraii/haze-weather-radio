@@ -96,9 +96,26 @@ func TestPromptLineLanguageFallbackOrder(t *testing.T) {
 		{language: "en-CA", want: "Search English."},
 		{language: "de-DE", want: "Search default."},
 	} {
-		if got := cfg.MenuLine("location_search", "main", map[string]string{"lang": test.language}); got != test.want {
+		if got := cfg.MenuLine("location_lookup", "main", map[string]string{"lang": test.language}); got != test.want {
 			t.Errorf("language %s selected %q, want %q", test.language, got, test.want)
 		}
+	}
+}
+
+func TestPromptConfigSuppliesLookupMenuMissingFromOlderXML(t *testing.T) {
+	start := strings.Index(validPromptXML(), `<menu id="location_lookup">`)
+	end := strings.Index(validPromptXML(), `<menu id="location_menu">`)
+	raw := validPromptXML()[:start] + validPromptXML()[end:]
+	var parsed promptConfigXML
+	if err := xml.Unmarshal([]byte(raw), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := normalizePromptConfig(parsed)
+	if err != nil {
+		t.Fatalf("older XML without the lookup menu was rejected: %v", err)
+	}
+	if got := cfg.MenuLine(lookupMenu, "main_region", map[string]string{"lang": "fr-CA", "region": "Saskatchewan"}); !strings.Contains(got, "Saskatchewan") || !strings.HasPrefix(got, "Dites") {
+		t.Fatalf("default French regional line = %q", got)
 	}
 }
 
@@ -127,12 +144,13 @@ func validPromptXML() string {
     <line key="main">Enter location number for {province}.</line>
     <line key="search_unavailable">Search unavailable.</line>
   </menu>
-  <menu id="location_search">
+  <menu id="location_lookup">
     <line key="main">Search.</line>
+    <line key="main_keypad">Search keypad.</line>
+    <line key="main_region">Search {region}.</line>
+    <line key="main_region_keypad">Search {region} keypad.</line>
     <line key="voice_unavailable">Voice unavailable.</line>
     <line key="no_match">No match.</line>
-    <line key="more_detail">More detail.</line>
-    <line key="fallback_numeric">Numeric fallback.</line>
   </menu>
   <menu id="location_menu">
     <line key="main">You have reached {location}.</line>

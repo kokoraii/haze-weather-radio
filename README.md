@@ -178,23 +178,29 @@ Invoke-RestMethod http://127.0.0.1:18080/api/public/v1/panel/state
 Invoke-RestMethod 'http://127.0.0.1:18080/api/public/v1/feed/map?feed=cwxr-sk01'
 ```
 
-### Offline IVR location transcription
+### IVR location lookup
 
-IVR voice location search uses the open-source [Whisper](https://github.com/openai/whisper) model through the pinned [whisper.cpp](https://github.com/ggml-org/whisper.cpp) runtime. Audio is processed on the Haze host. The ASR service does not use an OpenAI API key and has no hosted transcription fallback.
+Callers reach one `location_lookup` menu that accepts any kind of location at once. They can say a city, town, postal code, station ID or location code, or type a location code, a province or state number, or a name spelled with T9 or multitap, then press pound. A province number or a spoken province narrows the next attempt to that region, and 0 plays the NOAA Geophysical Alert Message. Spoken codes are understood in English, French and Spanish, including number words ("three oh six", "soixante-dix-sept"), letters and the NATO alphabet. The menu lines live in `managed/configs/ivr.xml`. Older files without the menu use built-in English and French defaults.
 
-Portable bundles include `whisper-server`, but intentionally exclude model weights. Install the checksum-pinned multilingual `base-q5_1` model once in the runtime directory:
+### Offline IVR speech recognition
+
+Voice lookup runs speech recognition on the Haze host with [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) and NVIDIA's open Parakeet TDT 0.6B v3 model, which covers English, French and Spanish in one model. `haze-asr` decodes in process through the native binding Kokoro TTS already ships, so there is no sidecar to start and no hosted transcription fallback.
+
+Portable bundles exclude the model (about 650 MB). Install it once in the runtime directory:
 
 ```bash
-sh managed/scripts/install-whisper-model.sh
+sh managed/scripts/install-asr-model.sh
 ```
 
 On Windows:
 
 ```powershell
-.\managed\scripts\install-whisper-model.ps1
+.\managed\scripts\install-asr-model.ps1
 ```
 
-The installer writes `runtime/models/whisper/ggml-base-q5_1.bin` atomically and verifies its SHA-256 digest. Restart Haze after installing or replacing the model. If the model or runtime is unavailable, voice search remains degraded while T9, multitap, and numeric location entry continue working.
+The installer extracts `runtime/models/asr/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8` atomically and prints the archive's SHA-256 digest. Set `HAZE_ASR_MODEL_SHA256` to pin it on later installs. Restart Haze after installing or replacing the model. If the model is unavailable, voice lookup is disabled while typed codes, T9 and multitap entry keep working.
+
+FreeBSD builds have no sherpa-onnx binding. There, set `services.go.asr.provider: local_whisper` to use the checksum-pinned Whisper `base-q5_1` model through the bundled `whisper-server`, installed with `managed/scripts/install-whisper-model.sh`.
 
 ### IVR telephone location-code API
 

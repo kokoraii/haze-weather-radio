@@ -69,101 +69,13 @@ const (
 	locationSearchAccept  locationSearchDecisionKind = "accept"
 	locationSearchConfirm locationSearchDecisionKind = "confirm"
 	locationSearchChoices locationSearchDecisionKind = "choices"
-	locationSearchRefine  locationSearchDecisionKind = "refine"
 )
 
 type locationSearchDecision struct {
 	Kind    locationSearchDecisionKind
 	Matches []locationSearchMatch
-}
-
-// locationSearchSession owns one transport-neutral voice or keypad attempt.
-// SIP and Twilio adapters feed timestamped modality events into the same rules.
-type locationSearchSession struct {
-	index    *locationSearchIndex
-	context  locationSearchContext
-	keypad   *locationSearchKeypad
-	method   locationSearchMethod
-	lockedAt time.Time
-}
-
-func newLocationSearchSession(index *locationSearchIndex, context locationSearchContext, multitapWindow time.Duration) *locationSearchSession {
-	return &locationSearchSession{
-		index:   index,
-		context: context,
-		keypad:  newLocationSearchKeypad(multitapWindow),
-	}
-}
-
-func (session *locationSearchSession) LockVoice(onset time.Time) bool {
-	if session == nil {
-		return false
-	}
-	return session.lock(locationSearchVoice, onset)
-}
-
-func (session *locationSearchSession) FeedDigit(digit string, at time.Time) bool {
-	if session == nil || len(digit) != 1 {
-		return false
-	}
-	switch digit {
-	case "#":
-		return session.method == locationSearchT9 || session.method == locationSearchMultitap
-	case "*":
-		if session.method == locationSearchVoice {
-			return false
-		}
-		return session.keypad.Edit()
-	case "0":
-		if session.method == locationSearchVoice {
-			return false
-		}
-		return session.keypad.Feed(digit, at)
-	}
-	if digit[0] < '2' || digit[0] > '9' {
-		return false
-	}
-	method := session.keypad.MethodHint()
-	if !session.lock(method, at) || session.method == locationSearchVoice {
-		return false
-	}
-	accepted := session.keypad.Feed(digit, at)
-	if session.keypad.MethodHint() == locationSearchMultitap {
-		session.method = locationSearchMultitap
-	}
-	return accepted
-}
-
-func (session *locationSearchSession) lock(method locationSearchMethod, at time.Time) bool {
-	if at.IsZero() {
-		at = time.Now()
-	}
-	if session.method == "" || at.Before(session.lockedAt) {
-		session.method = method
-		session.lockedAt = at
-	}
-	return session.method == method || method != locationSearchVoice && (session.method == locationSearchT9 || session.method == locationSearchMultitap)
-}
-
-func (session *locationSearchSession) VoiceDecision(text string) locationSearchDecision {
-	if session == nil || session.index == nil || session.method != locationSearchVoice {
-		return locationSearchDecision{Kind: locationSearchNoMatch}
-	}
-	return decideLocationSearch(session.index.SearchVoice(text, session.context), session.context)
-}
-
-func (session *locationSearchSession) KeypadDecision() locationSearchDecision {
-	if session == nil || session.index == nil || session.method == "" || session.method == locationSearchVoice {
-		return locationSearchDecision{Kind: locationSearchNoMatch}
-	}
-	return decideLocationSearch(session.index.SearchKeypad(session.keypad, session.context), session.context)
-}
-
-func (session *locationSearchSession) Method() locationSearchMethod {
-	if session == nil {
-		return ""
-	}
-	return session.method
+	// Selector is the province or region a locationLookupRegion decision narrows to.
+	Selector string
 }
 
 func decideLocationSearch(matches []locationSearchMatch, context locationSearchContext) locationSearchDecision {

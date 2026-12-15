@@ -145,7 +145,7 @@ func TestTwilioWebSocketReadLimitRejectsOversizedMessage(t *testing.T) {
 	_ = connection.Close(websocket.StatusNormalClosure, "done")
 }
 
-func TestTwilioKeypadSearchUsesSharedSessionAndBargesPrompt(t *testing.T) {
+func TestTwilioKeypadLookupSpellsNameAndBargesPrompt(t *testing.T) {
 	index := testLocationSearchIndex(t)
 	enabled := true
 	disabled := false
@@ -178,8 +178,8 @@ func TestTwilioKeypadSearchUsesSharedSessionAndBargesPrompt(t *testing.T) {
 			},
 		}
 		go media.readLoop(ctx, "0")
-		location, ok := media.searchLocation(ctx, "en-CA", "SK")
-		if ok {
+		location, outcome := service.runLocationLookup(ctx, twilioLookupPort{conn: media, language: "en-CA"}, lookupRequest{Language: "en-CA", Selector: "SK"})
+		if outcome == lookupFound {
 			selected <- location
 		}
 	}))
@@ -227,45 +227,6 @@ func TestTwilioKeypadSearchUsesSharedSessionAndBargesPrompt(t *testing.T) {
 	}
 }
 
-func TestTwilioLocationSearchContextAppliesCallerHintSoftly(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name          string
-		selector      string
-		caller        string
-		callerEnabled bool
-		wantRegion    string
-		wantExplicit  bool
-	}{
-		{
-			name: "nationwide caller hint", selector: "CA", caller: "SK", callerEnabled: true,
-			wantRegion: "SK", wantExplicit: false,
-		},
-		{
-			name: "regional line wins", selector: "ON", caller: "SK", callerEnabled: true,
-			wantRegion: "ON", wantExplicit: true,
-		},
-		{
-			name: "hint disabled", selector: "CA", caller: "SK", callerEnabled: false,
-			wantRegion: "", wantExplicit: false,
-		},
-		{
-			name: "ambiguous caller", selector: "CA", caller: "", callerEnabled: true,
-			wantRegion: "", wantExplicit: false,
-		},
-	}
-	for _, test := range tests {
-		test := test
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-			hint := twilioLocationSearchContext("en-CA", test.selector, test.caller, test.callerEnabled)
-			if hint.Region != test.wantRegion || hint.ExplicitRegion != test.wantExplicit {
-				t.Fatalf("context = %#v, want region=%q explicit=%t", hint, test.wantRegion, test.wantExplicit)
-			}
-		})
-	}
-}
-
 func TestTwilioAmbiguityMenuPlaysOneMatchAtATime(t *testing.T) {
 	t.Parallel()
 	type result struct {
@@ -298,7 +259,7 @@ func TestTwilioAmbiguityMenuPlaysOneMatchAtATime(t *testing.T) {
 		}}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		location, ok := media.confirmDecision(ctx, "en-CA", decision)
+		location, ok := media.service.confirmLookup(ctx, twilioLookupPort{conn: media, language: "en-CA"}, "en-CA", decision)
 		results <- result{location: location, prompts: prompts, ok: ok}
 	}))
 	defer server.Close()
@@ -326,7 +287,7 @@ func TestTwilioAmbiguityMenuPlaysOneMatchAtATime(t *testing.T) {
 	}
 }
 
-func TestTwilioVoiceSearchUsesVADBrokeredASRAndSharedMatcher(t *testing.T) {
+func TestTwilioVoiceLookupUsesVADBrokeredASRAndSharedMatcher(t *testing.T) {
 	index := testLocationSearchIndex(t)
 	enabled := true
 	spoolDir := filepath.Join(t.TempDir(), "asr")
@@ -361,8 +322,8 @@ func TestTwilioVoiceSearchUsesVADBrokeredASRAndSharedMatcher(t *testing.T) {
 			},
 		}
 		go media.readLoop(ctx, "0")
-		location, ok := media.searchLocation(ctx, "en-CA", "SK")
-		if ok {
+		location, outcome := service.runLocationLookup(ctx, twilioLookupPort{conn: media, language: "en-CA"}, lookupRequest{Language: "en-CA", Selector: "SK"})
+		if outcome == lookupFound {
 			selected <- location
 		}
 	}))

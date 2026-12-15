@@ -71,14 +71,13 @@ func Run(ctx context.Context, options Options) error {
 		return err
 	}
 	cleanupStaleSpool(cfg.SpoolDir, 5*time.Minute)
-	localTranscriber, runtimeErr := newLocalWhisperTranscriber(ctx, cfg)
+	transcriber, runtimeErr := newRuntimeTranscriber(ctx, cfg)
 	available := runtimeErr == nil
-	var transcriber Transcriber = localTranscriber
 	if runtimeErr != nil {
-		log.Printf("ASR starting in degraded keypad-only mode: local Whisper is unavailable: %v", runtimeErr)
+		log.Printf("ASR starting in degraded keypad-only mode: %s is unavailable: %v", cfg.Provider, runtimeErr)
 	} else {
-		defer localTranscriber.Close()
-		log.Printf("ASR local Whisper ready: provider=%s model=%s", cfg.Provider, cfg.Model)
+		defer transcriber.Close()
+		log.Printf("ASR ready: provider=%s model=%s", cfg.Provider, cfg.Model)
 	}
 	for {
 		bridge, err := connectBridge(ctx, options.BridgeAddr)

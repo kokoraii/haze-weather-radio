@@ -267,7 +267,7 @@ func TestServiceRejectsMalformedAndOutOfRangeWAV(t *testing.T) {
 
 func testConfig(spool string) Config {
 	return Config{
-		Enabled: true, Provider: defaultProvider, Model: defaultModel, SpoolDir: spool,
+		Enabled: true, Provider: defaultProvider, Model: defaultSherpaModel, SpoolDir: spool,
 		Workers: 1, QueueSize: 4, Timeout: time.Second, MaxAudioBytes: defaultMaxAudioBytes,
 	}
 }

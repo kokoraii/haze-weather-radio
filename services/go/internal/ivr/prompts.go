@@ -16,7 +16,7 @@ var requiredMenus = []string{
 	"language_select",
 	"location_code",
 	"location_number",
-	"location_search",
+	"location_lookup",
 	"location_menu",
 	"weather_product",
 	"broadcast_menu",
@@ -29,7 +29,7 @@ var requiredMenuLines = map[string][]string{
 	"entry":             {"main", "main_single_language"},
 	"location_code":     {"main"},
 	"location_number":   {"main", "search_unavailable"},
-	"location_search":   {"main", "voice_unavailable", "no_match", "more_detail", "fallback_numeric"},
+	"location_lookup":   {"main", "main_keypad", "main_region", "main_region_keypad", "voice_unavailable", "no_match"},
 	"location_menu":     {"main"},
 	"weather_product":   {"unavailable"},
 	"broadcast_menu":    {"main"},
@@ -146,6 +146,10 @@ func normalizePromptConfig(parsed promptConfigXML) (PromptConfig, error) {
 			}
 		}
 	}
+	if !promptMenuDeclared(parsed.Menus, lookupMenu) {
+		// Operator-managed ivr.xml files predate the unified lookup menu.
+		parsed.Menus = append(parsed.Menus, defaultLocationLookupMenu())
+	}
 	for _, menu := range parsed.Menus {
 		menu.ID = strings.ToLower(strings.TrimSpace(menu.ID))
 		if menu.ID == "" {
@@ -196,6 +200,34 @@ func normalizePromptConfig(parsed promptConfigXML) (PromptConfig, error) {
 	return cfg, nil
 }
 
+func promptMenuDeclared(menus []promptMenu, id string) bool {
+	for _, menu := range menus {
+		if strings.EqualFold(strings.TrimSpace(menu.ID), id) {
+			return true
+		}
+	}
+	return false
+}
+
+// defaultLocationLookupMenu is the built-in copy of the unified "say or enter
+// your location" menu. {region} names a province or state the caller picked.
+func defaultLocationLookupMenu() promptMenu {
+	return promptMenu{ID: lookupMenu, TimeoutRaw: "8s", RetriesRaw: "2", Lines: []promptLine{
+		{Key: "main", Text: "Say your city, town, or postal code, or enter a location code. You can also spell a name on the keypad, then press pound. For the NOAA Geophysical Alert Message, press 0."},
+		{Key: "main", Language: "fr-CA", Text: "Dites votre ville ou votre code postal, ou entrez un code de lieu. Vous pouvez aussi épeler un nom sur le clavier, puis appuyer sur carré. Pour le message d'alerte géophysique de la NOAA, appuyez sur 0."},
+		{Key: "main_keypad", Text: "Enter a location code, or spell a name on the keypad, then press pound. For the NOAA Geophysical Alert Message, press 0."},
+		{Key: "main_keypad", Language: "fr-CA", Text: "Entrez un code de lieu ou épelez un nom sur le clavier, puis appuyez sur carré. Pour le message d'alerte géophysique de la NOAA, appuyez sur 0."},
+		{Key: "main_region", Text: "Say a location in {region}, or enter its location number. You can also spell a name on the keypad, then press pound."},
+		{Key: "main_region", Language: "fr-CA", Text: "Dites un lieu en {region} ou entrez son numéro de lieu. Vous pouvez aussi épeler un nom sur le clavier, puis appuyer sur carré."},
+		{Key: "main_region_keypad", Text: "Enter a location number in {region}, or spell a name on the keypad, then press pound."},
+		{Key: "main_region_keypad", Language: "fr-CA", Text: "Entrez un numéro de lieu en {region} ou épelez un nom sur le clavier, puis appuyez sur carré."},
+		{Key: "voice_unavailable", Text: "Voice recognition is unavailable. Please use the keypad."},
+		{Key: "voice_unavailable", Language: "fr-CA", Text: "La reconnaissance vocale est indisponible. Utilisez le clavier."},
+		{Key: "no_match", Text: "No matching location was found. Try again."},
+		{Key: "no_match", Language: "fr-CA", Text: "Aucun lieu correspondant n'a été trouvé. Réessayez."},
+	}}
+}
+
 func defaultPromptConfig() PromptConfig {
 	raw := promptConfigXML{
 		Defaults: promptDefaults{
@@ -229,13 +261,7 @@ func defaultPromptConfig() PromptConfig {
 				{Key: "main", Text: "Enter your location number. Press star to search for a location."},
 				{Key: "search_unavailable", Text: "Location search is not available yet."},
 			}},
-			{ID: "location_search", Lines: []promptLine{
-				{Key: "main", Text: "Say a location name, or spell it with the keypad. Press pound when finished."},
-				{Key: "voice_unavailable", Text: "Voice search is unavailable. Please use the keypad."},
-				{Key: "no_match", Text: "No matching location was found. Try again."},
-				{Key: "more_detail", Text: "Several locations match. Enter more of the name, or include a province or state."},
-				{Key: "fallback_numeric", Text: "Returning to numeric location entry."},
-			}},
+			defaultLocationLookupMenu(),
 			{ID: "location_menu", Lines: []promptLine{
 				{Key: "main", Text: "You have reached {location}. 1 for regional observations, 2 for your 7 day outlook, 3 for air quality indices, 4 for the climate summary, 5 for the thunderstorm outlook, 6 for specialty products, or 0 to listen to a corresponding, 10 minute {radio_service_name} broadcast."},
 				{Key: "main_no_broadcast", Text: "You have reached {location}. 1 for regional observations, 2 for your 7 day outlook, 3 for air quality indices, 4 for the climate summary, 5 for the thunderstorm outlook, or 6 for specialty products."},
