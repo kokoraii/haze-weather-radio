@@ -280,7 +280,7 @@ services:
         caller_hint_enabled: false
         spool_dir: "runtime/ivr/asr"
         multitap_window: "700ms"
-        idle_submit: "4s" # keypad pause before a typed code or spelling is looked up
+        idle_submit: "12s" # keypad pause before a spelling is looked up; pound and valid codes submit sooner
         asr_timeout: "18s"
         max_attempts: 2
         vad_preroll_ms: 300
